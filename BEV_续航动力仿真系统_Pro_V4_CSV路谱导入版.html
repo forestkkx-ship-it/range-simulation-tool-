@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BEV高精度续航与动力仿真系统 Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f3f4f6; }
+    .tab-btn { transition: all 0.2s; }
+    .tab-btn.active { border-bottom: 2px solid #2563eb; color: #2563eb; font-weight: bold; }
+    .section-card { background: white; border-radius: 8px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 16px; }
+    .excel-table-container { overflow-x: auto; max-height: 400px; margin-top: 10px; border: 1px solid #e5e7eb; border-radius: 4px;}
+    .excel-table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 0.8rem; }
+    .excel-table th, .excel-table td { border: 1px solid #d1d5db; padding: 4px 6px; text-align: center; outline: none; }
+    .excel-table th { background-color: #f8fafc; font-weight: 600; position: sticky; top: 0; z-index: 10; }
+    .excel-table th:first-child { left: 0; z-index: 20; background-color: #f1f5f9; }
+    .excel-table td:first-child { position: sticky; left: 0; background-color: #f8fafc; font-weight: 600; z-index: 5; }
+    .excel-table td[contenteditable="true"]:focus, .excel-table th[contenteditable="true"]:focus { background-color: #eff6ff; box-shadow: inset 0 0 0 2px #2563eb; }
+    input[type="range"] { width: 100%; accent-color: #2563eb; }
+    .slider-val { display: inline-block; width: 60px; text-align: right; color: #1d4ed8; font-weight: bold; }
+    .badge { font-size: 0.7rem; background: #dbeafe; color: #1e40af; padding: 2px 6px; border-radius: 12px; margin-left: 4px; vertical-align: top;}
+    .warn { color:#b45309; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:6px 8px; font-size:11px; margin-top:8px; }
+    .ok { color:#166534; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; padding:6px 8px; font-size:11px; margin-top:8px; }
+  </style>
+</head>
+<body class="text-gray-800 h-screen flex flex-col">
+
+<header class="bg-blue-800 text-white p-4 shadow-md flex justify-between items-center shrink-0">
+  <div>
+    <h1 class="text-xl font-bold flex items-center gap-2">BEV高精度联合仿真系统 <span class="bg-yellow-400 text-blue-900 text-xs px-2 py-0.5 rounded">Pro V3.0</span></h1>
+    <p class="text-xs text-blue-200 mt-1">工程试算版 | 纵向动力学 + 电池Rint + DCL/CCL + CRBS + 能量流诊断</p>
+  </div>
+  <div class="flex gap-4 items-center">
+    <div class="flex items-center gap-2 bg-white/10 px-3 py-1 rounded border border-blue-600">
+      <input type="radio" id="mode-range" name="sim-mode" value="range" checked onchange="toggleMode()">
+      <label for="mode-range" class="cursor-pointer text-sm">续航工况 (WLTC/CLTC)</label>
+    </div>
+    <div class="flex items-center gap-2 bg-white/10 px-3 py-1 rounded border border-blue-600">
+      <input type="radio" id="mode-power" name="sim-mode" value="power" onchange="toggleMode()">
+      <label for="mode-power" class="cursor-pointer text-sm">动力工况 (0-100kph)</label>
+    </div>
+    <button onclick="runSimulation()" class="bg-gradient-to-r from-yellow-400 to-yellow-500 hover:from-yellow-500 hover:to-yellow-600 text-blue-900 font-bold py-1.5 px-6 rounded shadow transition-all transform hover:scale-105">开始仿真</button>
+  </div>
+</header>
+
+<div class="flex-1 overflow-hidden flex flex-row p-4 gap-4">
+  <div class="w-1/2 flex flex-col gap-4 overflow-y-auto pr-2 pb-10">
+    <div class="section-card" id="cycle-section">
+      <h2 class="text-md font-bold border-b pb-2 mb-3 text-gray-700">工况与边界条件设定</h2>
+      <div class="flex flex-wrap gap-4 items-center mb-2 text-sm">
+        <label>循环标准：</label>
+        <select id="cycle-type" class="border rounded px-2 py-1 bg-gray-50" onchange="drawCycleChart()">
+          <option value="CLTC">CLTC-P 近似工况</option>
+          <option value="WLTC">WLTC 近似工况</option>
+        </select>
+        <label class="text-blue-700 font-semibold">导入循环工况CSV：</label>
+        <input type="file" id="cycle-file" accept=".csv,text/csv" class="border rounded px-2 py-1 bg-white text-xs max-w-[210px]" onchange="handleCycleFileImport(event)">
+        <button type="button" onclick="clearImportedCycle()" class="border rounded px-2 py-1 text-xs bg-gray-50 hover:bg-gray-100">恢复内置路谱</button>
+        <span id="cycle-source-label" class="text-[11px] text-gray-500">当前：内置默认路谱</span>
+        <label>环境温度(°C)：</label>
+        <input type="number" id="env-temp" value="25" class="border rounded px-2 py-1 w-16 bg-gray-50">
+      </div>
+      <div class="flex flex-wrap gap-4 items-center mb-2 text-sm">
+        <label>起始 SOC (%)：</label>
+        <input type="number" id="start-soc" value="100" min="0" max="100" class="border rounded px-2 py-1 w-20">
+        <label>结束 SOC (%)：</label>
+        <input type="number" id="end-soc" value="0" min="0" max="100" class="border rounded px-2 py-1 w-20">
+      </div>
+      <div class="h-32 w-full mt-2"><canvas id="cycleChart"></canvas></div>
+      <div class="text-[10px] text-gray-400 mt-1">提示：CSV 第1列=时间(s)，第2列=车速(km/h)，可带表头。导入后曲线会自动保存到浏览器本地，后续打开默认使用上一次导入路谱；点击“恢复内置路谱”可清除本地导入记录。</div>
+    </div>
+
+    <div class="section-card">
+      <h2 class="text-md font-bold border-b pb-2 mb-3 text-gray-700">整车与动力学参数 <span class="badge">独立转动惯量模型</span></h2>
+      <div class="grid grid-cols-2 gap-x-6 gap-y-3 text-xs">
+        <div><label>试验质量 (kg): <span id="v-mass" class="slider-val">1800</span></label><input type="range" id="mass" min="1000" max="3500" step="10" value="1800" oninput="updateVal('mass','v-mass')"></div>
+        <div><label>风阻系数 Cd: <span id="v-cd" class="slider-val">0.23</span></label><input type="range" id="cd" min="0.15" max="0.35" step="0.01" value="0.23" oninput="updateVal('cd','v-cd')"></div>
+        <div><label>迎风面积 A (m²): <span id="v-area" class="slider-val">2.35</span></label><input type="range" id="area" min="2.0" max="3.5" step="0.01" value="2.35" oninput="updateVal('area','v-area')"></div>
+        <div><label>滚阻系数 (‰): <span id="v-crr" class="slider-val">6.8</span></label><input type="range" id="crr" min="6.5" max="7.5" step="0.1" value="6.8" oninput="updateVal('crr','v-crr')"></div>
+        <div><label>轮胎半径 (m): <span id="v-tr" class="slider-val">0.35</span></label><input type="range" id="tr" min="0.3" max="0.5" step="0.01" value="0.35" oninput="updateVal('tr','v-tr')"></div>
+        <div><label>单车轮惯量 (kg·m²): <span id="v-iwheel" class="slider-val">0.9</span></label><input type="range" id="iwheel" min="0.5" max="2.0" step="0.1" value="0.9" oninput="updateVal('iwheel','v-iwheel')"></div>
+        <div><label>主减速比: <span id="v-gr" class="slider-val">10.5</span></label><input type="range" id="gr" min="5" max="15" step="0.1" value="10.5" oninput="updateVal('gr','v-gr')"></div>
+        <div><label>电机转子惯量 (kg·m²): <span id="v-imotor" class="slider-val">0.015</span></label><input type="range" id="imotor" min="0.005" max="0.050" step="0.001" value="0.015" oninput="updateVal('imotor','v-imotor')"></div>
+        <div><label>轮端卡钳拖滞 (Nm): <span id="v-cal" class="slider-val">0.5</span></label><input type="range" id="cal" min="0" max="2" step="0.1" value="0.5" oninput="updateVal('cal','v-cal')"></div>
+        <div><label>轮端轴承/轮毂拖滞 (Nm): <span id="v-hub" class="slider-val">0.5</span></label><input type="range" id="hub" min="0" max="2" step="0.1" value="0.5" oninput="updateVal('hub','v-hub')"></div>
+        <div class="col-span-2 pt-2 border-t mt-1"><label>电池包可用容量 (kWh): <span id="v-cap" class="slider-val text-green-600 text-sm">75</span></label><input type="range" id="cap" min="30" max="150" step="1" value="75" oninput="updateVal('cap','v-cap')"></div>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <h2 class="text-md font-bold border-b pb-2 mb-3 text-gray-700">热管理附件与控制策略 <span class="badge">CRBS</span></h2>
+      <div class="grid grid-cols-2 gap-x-6 gap-y-4 text-xs">
+        <div><label>基础低压功耗 (W): <span id="v-lvp" class="slider-val">250</span></label><input type="range" id="lvp" min="100" max="600" step="10" value="250" oninput="updateVal('lvp','v-lvp')"></div>
+        <div><label>DCDC平均效率: <span id="v-dcdc" class="slider-val">0.92</span></label><input type="range" id="dcdc" min="0.5" max="1" step="0.01" value="0.92" oninput="updateVal('dcdc','v-dcdc')"></div>
+        <div class="col-span-2 border-t pt-2"><label class="text-blue-700 font-semibold">CRBS低速回收退出阈值车速 (km/h): <span id="v-regen-fade" class="slider-val">10</span></label>
+          <p class="text-[10px] text-gray-400 mb-1">低于该车速电回收线性退出，剩余制动由机械制动承担。</p>
+          <input type="range" id="regen-fade" min="0" max="20" step="1" value="10" oninput="updateVal('regen-fade','v-regen-fade')"></div>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <h2 class="text-md font-bold border-b pb-2 mb-3 text-gray-700">核心特征Map库标定区</h2>
+      <p class="text-[11px] text-gray-500 mb-2">支持 Excel 区域复制粘贴。Map 轴可升序或降序，仿真前会自动做单调性和数值合法性检查。</p>
+      <div class="flex gap-1 mb-2 border-b overflow-x-auto pb-1" id="map-tabs">
+        <button class="tab-btn active px-2 py-1 text-xs rounded-t" onclick="switchMap('map-eff',event)">电机效率Map</button>
+        <button class="tab-btn px-2 py-1 text-xs rounded-t" onclick="switchMap('map-r',event)">电池内阻</button>
+        <button class="tab-btn px-2 py-1 text-xs rounded-t" onclick="switchMap('map-ocv',event)">电池OCV曲线</button>
+        <button class="tab-btn px-2 py-1 text-xs rounded-t" onclick="switchMap('map-t-dis',event)">电机驱动外特性</button>
+        <button class="tab-btn px-2 py-1 text-xs rounded-t" onclick="switchMap('map-t-chg',event)">电机回收外特性</button>
+        <button class="tab-btn px-2 py-1 text-xs rounded-t" onclick="switchMap('map-p-dis',event)">BMS放电极限</button>
+        <button class="tab-btn px-2 py-1 text-xs rounded-t" onclick="switchMap('map-p-chg',event)">BMS充电极限</button>
+      </div>
+      <div id="table-container"></div>
+    </div>
+  </div>
+
+  <div class="w-1/2 flex flex-col gap-4 overflow-y-auto pb-10">
+    <div class="section-card bg-gray-50 border border-gray-200 shadow-inner h-full flex flex-col">
+      <h2 class="text-md font-bold text-gray-800 border-b border-gray-300 pb-2 mb-3">仿真计算面板与分析报表</h2>
+      <div id="res-range-panel" class="grid grid-cols-2 gap-4 mb-4">
+        <div class="bg-white p-4 rounded shadow-sm border-l-4 border-green-500 relative overflow-hidden">
+          <div class="absolute -right-4 -top-4 opacity-10 text-6xl">🛣️</div>
+          <div class="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1">综合续航里程预测 (km)</div>
+          <div class="text-4xl font-extrabold text-green-600" id="res-distance">--</div>
+        </div>
+        <div class="bg-white p-4 rounded shadow-sm border-l-4 border-blue-500 relative overflow-hidden">
+          <div class="absolute -right-4 -top-4 opacity-10 text-6xl">⚡</div>
+          <div class="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1">平均综合电耗 (kWh/100km)</div>
+          <div class="text-4xl font-extrabold text-blue-600" id="res-consumption">--</div>
+        </div>
+      </div>
+
+      <div id="res-power-panel" class="hidden grid-cols-2 gap-4 mb-4">
+        <div class="bg-white p-4 rounded shadow-sm border-l-4 border-red-500 relative">
+          <div class="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1">0-100 kph 加速时间 (s)</div>
+          <div class="text-4xl font-extrabold text-red-600" id="res-acc-time">--</div>
+        </div>
+        <div class="bg-white p-4 rounded shadow-sm border-l-4 border-purple-500 relative">
+          <div class="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1">最大电机机械功率 (kW)</div>
+          <div class="text-3xl font-extrabold text-purple-600 mt-1" id="res-max-p">--</div>
+          <div class="text-[10px] text-gray-400 mt-1">由电机外特性、BMS DCL、附件功耗共同限制</div>
+        </div>
+      </div>
+
+      <div id="diagnosis" class="ok mb-3">等待仿真。建议先校准：实测道路负载 ABC 系数、真实法规逐秒路谱、电驱效率 Map、电池 OCV/DCR/DCL/CCL。</div>
+
+      <div class="flex-1 flex flex-col gap-3 min-h-0">
+        <div class="flex-1 bg-white rounded shadow-sm p-2 border border-gray-100 relative"><canvas id="resultChart1"></canvas></div>
+        <div class="flex-1 bg-white rounded shadow-sm p-2 border border-gray-100 relative"><canvas id="resultChart2"></canvas></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const PI = Math.PI;
+function updateVal(id, labelId) { document.getElementById(labelId).innerText = document.getElementById(id).value; }
+function num(id){ const v = Number(document.getElementById(id).value); if(!Number.isFinite(v)) throw new Error(id + " 输入不是有效数字"); return v; }
+function clamp(v, lo, hi){ return Math.min(Math.max(v, lo), hi); }
+function signMoving(v){ return v > 0.05 ? 1 : 0; }
+function setDiag(msgs, ok=true){
+  const el = document.getElementById('diagnosis');
+  el.className = ok ? "ok mb-3" : "warn mb-3";
+  el.innerHTML = msgs.map(x=>"• "+x).join("<br>");
+}
+
+let isPowerMode = false;
+function toggleMode() {
+  isPowerMode = document.getElementById('mode-power').checked;
+  if (isPowerMode) {
+    document.getElementById('cycle-section').classList.add('opacity-40', 'pointer-events-none');
+    document.getElementById('res-range-panel').classList.add('hidden');
+    document.getElementById('res-power-panel').classList.remove('hidden');
+    document.getElementById('res-power-panel').classList.add('grid');
+  } else {
+    document.getElementById('cycle-section').classList.remove('opacity-40', 'pointer-events-none');
+    document.getElementById('res-range-panel').classList.remove('hidden');
+    document.getElementById('res-power-panel').classList.add('hidden');
+    document.getElementById('res-power-panel').classList.remove('grid');
+  }
+}
+
+const CUSTOM_CYCLE_STORAGE_KEY = "bev_sim_last_imported_cycle_v4";
+let importedCycle = null;
+
+function sanitizeCycleData(tArr, vArr, sourceName){
+  if(!Array.isArray(tArr) || !Array.isArray(vArr) || tArr.length !== vArr.length || tArr.length < 2){
+    throw new Error("导入工况至少需要2行有效时间/车速数据");
+  }
+
+  const pairs = [];
+  for(let i=0;i<tArr.length;i++){
+    const t = Number(tArr[i]);
+    const v = Number(vArr[i]);
+    if(Number.isFinite(t) && Number.isFinite(v)){
+      pairs.push({t, v: Math.max(0, v)});
+    }
+  }
+  if(pairs.length < 2) throw new Error("CSV中未识别到足够的有效数值行，请确认第1列为时间、第2列为车速");
+
+  pairs.sort((a,b)=>a.t-b.t);
+
+  const cleaned = [];
+  for(const p of pairs){
+    if(cleaned.length === 0 || p.t > cleaned[cleaned.length-1].t){
+      cleaned.push(p);
+    } else if(p.t === cleaned[cleaned.length-1].t){
+      cleaned[cleaned.length-1] = p;
+    }
+  }
+
+  if(cleaned.length < 2) throw new Error("CSV时间列必须包含至少2个不同时间点");
+  if(cleaned[0].t < 0) throw new Error("CSV时间列不能为负值");
+
+  for(let i=1;i<cleaned.length;i++){
+    const dt = cleaned[i].t - cleaned[i-1].t;
+    if(dt <= 0) throw new Error("CSV时间列必须严格递增");
+  }
+
+  // 仿真主循环按1秒索引读取路谱，因此将任意时间间隔CSV重采样为1s等间隔。
+  const t0 = cleaned[0].t;
+  const tEnd = cleaned[cleaned.length-1].t;
+  const n = Math.floor(tEnd - t0);
+  if(n < 1) throw new Error("CSV工况总时长不足1秒");
+
+  const outT = [];
+  const outV = [];
+  let j = 0;
+  for(let k=0;k<=n;k++){
+    const targetT = t0 + k;
+    while(j < cleaned.length-2 && cleaned[j+1].t < targetT) j++;
+    const p0 = cleaned[j];
+    const p1 = cleaned[Math.min(j+1, cleaned.length-1)];
+    const f = p1.t === p0.t ? 0 : (targetT - p0.t)/(p1.t - p0.t);
+    outT.push(k);
+    outV.push(p0.v + (p1.v - p0.v) * clamp(f,0,1));
+  }
+
+  return {
+    t: outT,
+    v: outV,
+    sourceName: sourceName || "导入CSV路谱",
+    importedAt: new Date().toISOString()
+  };
+}
+
+function parseCsvCycle(text, fileName){
+  const lines = String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/);
+  const t = [], v = [];
+
+  for(const line of lines){
+    const raw = line.trim();
+    if(!raw) continue;
+
+    // 兼容逗号、分号、Tab分隔；允许第一行是表头。
+    const delimiter = raw.includes(",") ? "," : (raw.includes(";") ? ";" : "\t");
+    const cols = raw.split(delimiter).map(x => x.trim().replace(/^"|"$/g, ""));
+    if(cols.length < 2) continue;
+
+    const tt = Number(cols[0]);
+    const vv = Number(cols[1]);
+    if(Number.isFinite(tt) && Number.isFinite(vv)){
+      t.push(tt);
+      v.push(vv);
+    }
+  }
+
+  return sanitizeCycleData(t, v, fileName);
+}
+
+function handleCycleFileImport(event){
+  const file = event.target.files && event.target.files[0];
+  if(!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function(e){
+    try{
+      const cycle = parseCsvCycle(e.target.result, file.name);
+      importedCycle = cycle;
+      localStorage.setItem(CUSTOM_CYCLE_STORAGE_KEY, JSON.stringify(cycle));
+      updateCycleSourceLabel();
+      drawCycleChart();
+      setDiag([`已导入循环工况：${cycle.sourceName}；有效时长 ${cycle.t[cycle.t.length-1]} s；重采样数据点 ${cycle.t.length} 个。后续打开本工具会默认使用该路谱。`], true);
+    }catch(err){
+      importedCycle = null;
+      document.getElementById('cycle-file').value = "";
+      setDiag([err.message], false);
+      alert(err.message);
+    }
+  };
+  reader.onerror = function(){
+    alert("CSV文件读取失败，请检查文件格式或重新选择文件");
+  };
+  reader.readAsText(file, "utf-8");
+}
+
+function loadImportedCycleFromStorage(){
+  try{
+    const raw = localStorage.getItem(CUSTOM_CYCLE_STORAGE_KEY);
+    if(!raw) return;
+    const obj = JSON.parse(raw);
+    importedCycle = sanitizeCycleData(obj.t, obj.v, obj.sourceName || "上一次导入CSV路谱");
+  }catch(e){
+    importedCycle = null;
+    localStorage.removeItem(CUSTOM_CYCLE_STORAGE_KEY);
+  }
+}
+
+function clearImportedCycle(){
+  importedCycle = null;
+  localStorage.removeItem(CUSTOM_CYCLE_STORAGE_KEY);
+  const fileInput = document.getElementById('cycle-file');
+  if(fileInput) fileInput.value = "";
+  updateCycleSourceLabel();
+  drawCycleChart();
+  setDiag(["已清除导入路谱，当前恢复使用内置默认路谱。"], true);
+}
+
+function updateCycleSourceLabel(){
+  const el = document.getElementById('cycle-source-label');
+  if(!el) return;
+  if(importedCycle){
+    el.textContent = `当前：${importedCycle.sourceName}（已保存为默认）`;
+    el.className = "text-[11px] text-blue-700 font-semibold";
+  } else {
+    el.textContent = "当前：内置默认路谱";
+    el.className = "text-[11px] text-gray-500";
+  }
+}
+
+function getActiveCycle(type){
+  if(importedCycle && importedCycle.t && importedCycle.v && importedCycle.t.length > 1){
+    return importedCycle;
+  }
+  return generateBuiltInCycle(type);
+}
+
+/* 近似标准路谱。用于架构试算，不替代法规原始逐秒数据。 */
+function generateCycle(type) {
+  return getActiveCycle(type);
+}
+
+function generateBuiltInCycle(type) {
+  let t = [], v = []; let time = 0;
+  const push = (vv)=>{ t.push(time++); v.push(Math.max(0,vv)); };
+  const addSegment = (duration, v0, v1)=>{
+    const n=Math.max(1, Math.round(duration));
+    for(let i=0;i<n;i++) push(v0+(v1-v0)*i/n);
+  };
+  const addHold = (duration, vv)=>{ for(let i=0;i<Math.round(duration);i++) push(vv); };
+  if(type === "WLTC"){
+    addSegment(120,0,50); addHold(80,50); addSegment(90,50,15); addSegment(80,15,60); addHold(70,60); addSegment(90,60,0);
+    addHold(20,0); addSegment(120,0,75); addHold(120,75); addSegment(80,75,20); addSegment(90,20,95); addHold(90,95);
+    addSegment(100,95,0); addHold(20,0); addSegment(140,0,115); addHold(100,115); addSegment(100,115,55);
+    addSegment(100,55,131.3); addHold(90,131.3); addSegment(180,131.3,0);
+  } else {
+    addSegment(180,0,45); addHold(180,45); addSegment(160,45,10); addSegment(160,10,70); addHold(200,70);
+    addSegment(180,70,0); addHold(30,0); addSegment(220,0,90); addHold(180,90); addSegment(160,90,114);
+    addHold(120,114); addSegment(210,114,0);
+  }
+  return {t, v};
+}
+
+let cycleChartInst=null;
+function drawCycleChart(){
+  const type=document.getElementById('cycle-type').value; const data=generateCycle(type);
+  const ctx=document.getElementById('cycleChart').getContext('2d');
+  if(cycleChartInst) cycleChartInst.destroy();
+  cycleChartInst=new Chart(ctx,{type:'line',data:{labels:data.t,datasets:[{label:(data.sourceName || type)+' (km/h)',data:data.v,borderColor:'#6b7280',borderWidth:1,pointRadius:0,fill:true,backgroundColor:'rgba(107,114,128,.1)'}]},options:{responsive:true,maintainAspectRatio:false,scales:{x:{display:false},y:{beginAtZero:true}},plugins:{legend:{display:false}},animation:false}});
+}
+
+let resChart1=null,resChart2=null;
+function plotResults(t,y1,label1,color1,y2,label2,color2){
+  if(resChart1) resChart1.destroy(); if(resChart2) resChart2.destroy();
+  const opt={responsive:true,maintainAspectRatio:false,elements:{point:{radius:0}},animation:false,scales:{x:{display:false,grid:{display:false}}}};
+  resChart1=new Chart(document.getElementById('resultChart1').getContext('2d'),{type:'line',data:{labels:t,datasets:[{label:label1,data:y1,borderColor:color1,borderWidth:1.5,fill:true,backgroundColor:color1+'15'}]},options:opt});
+  resChart2=new Chart(document.getElementById('resultChart2').getContext('2d'),{type:'line',data:{labels:t,datasets:[{label:label2,data:y2,borderColor:color2,borderWidth:1.5,fill:true,backgroundColor:color2+'15'}]},options:opt});
+}
+
+const mapConfigs={
+ 'map-eff':{title:'电驱系统综合效率 %，Y=扭矩Nm，X=转速rpm',rows:11,cols:21,defX:c=>c*1000,defY:r=>300-r*60,defVal:(r,c)=>{let rpm=c*1000,tq=300-r*60;let e=94.5-0.00000008*Math.pow(rpm-6500,2)-0.00005*Math.pow(Math.abs(tq)-150,2); if(Math.abs(tq)<20)e-=5; return clamp(Number(e.toFixed(1)),78,96);}},
+ 'map-r':{title:'电池包直流内阻 mΩ，Y=SOC%',rows:11,cols:1,defX:c=>'DCR',defY:r=>100-r*10,defVal:r=>Number((45+Math.pow(r/10,1.5)*25).toFixed(1))},
+ 'map-ocv':{title:'电池包开路电压 V，Y=SOC%',rows:11,cols:1,defX:c=>'OCV',defY:r=>100-r*10,defVal:r=>Number((420-r*13.5-(r>8?(r-8)*8:0)).toFixed(1))},
+ 'map-t-dis':{title:'电机驱动峰值外特性 Nm，Y=SOC%，X=转速rpm',rows:11,cols:11,defX:c=>c*2000,defY:r=>100-r*10,defVal:(r,c)=>{let soc=100-r*10;let base=c<3?320:Math.max(80,320-(c-2)*35);return Number((base*(soc<20?0.75:1)).toFixed(1));}},
+ 'map-t-chg':{title:'电机回收峰值外特性 Nm，Y=SOC%，X=转速rpm，负值',rows:11,cols:11,defX:c=>c*2000,defY:r=>100-r*10,defVal:(r,c)=>{let soc=100-r*10;let base=c<3?-220:Math.min(-40,-220+(c-2)*25);let socFactor=soc>90?0.35:1;return Number((base*socFactor).toFixed(1));}},
+ 'map-p-dis':{title:'BMS最大放电功率 DCL kW，Y=SOC%，X=温度°C',rows:11,cols:10,defX:c=>-30+c*8,defY:r=>100-r*10,defVal:(r,c)=>{let soc=100-r*10,temp=-30+c*8;let fT=temp<0?0.45:temp<10?0.7:1;let fS=soc<15?0.45:soc<25?0.75:1;return Number((230*fT*fS).toFixed(1));}},
+ 'map-p-chg':{title:'BMS最大充电功率 CCL kW，Y=SOC%，X=温度°C，负值',rows:11,cols:10,defX:c=>-30+c*8,defY:r=>100-r*10,defVal:(r,c)=>{let soc=100-r*10,temp=-30+c*8;let fT=temp<0?0.25:temp<10?0.6:1;let fS=soc>90?0.15:soc>80?0.45:1;return Number((-150*fT*fS).toFixed(1));}}
+};
+const historyStore={};
+function switchMap(id,ev){
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active','bg-white','border-t','border-l','border-r'));
+  if(ev && ev.target) ev.target.classList.add('active','bg-white','border-t','border-l','border-r');
+  Object.keys(mapConfigs).forEach(mid=>{let el=document.getElementById(mid); if(el) el.style.display=(mid===id)?'block':'none';});
+}
+function initTables(){
+  const container=document.getElementById('table-container');
+  Object.keys(mapConfigs).forEach((id,idx)=>{
+    const conf=mapConfigs[id]; historyStore[id]=[];
+    let wrapper=document.createElement('div'); wrapper.id=id; wrapper.style.display=idx===0?'block':'none';
+    let html=`<div class="text-xs font-bold text-gray-700 mb-1 flex justify-between"><span>${conf.title}</span><span class="text-gray-400 font-normal">Y轴(左) \\ X轴(上)</span></div><div class="excel-table-container"><table class="excel-table" id="table-${id}"><thead><tr><th class="bg-gray-200">#</th>`;
+    for(let c=0;c<conf.cols;c++) html+=`<th contenteditable="true">${typeof conf.defX==='function'?conf.defX(c):conf.defX}</th>`;
+    html+=`</tr></thead><tbody>`;
+    for(let r=0;r<conf.rows;r++){ html+=`<tr><td contenteditable="true">${typeof conf.defY==='function'?conf.defY(r):conf.defY}</td>`; for(let c=0;c<conf.cols;c++) html+=`<td contenteditable="true">${typeof conf.defVal==='function'?conf.defVal(r,c):conf.defVal}</td>`; html+=`</tr>`; }
+    html+=`</tbody></table></div>`; wrapper.innerHTML=html; container.appendChild(wrapper);
+    const table=document.getElementById(`table-${id}`); saveHistory(id,table.innerHTML);
+    table.addEventListener('blur',e=>{if(e.target.hasAttribute('contenteditable')) saveHistory(id,table.innerHTML);},true);
+    table.addEventListener('paste',e=>{
+      e.preventDefault(); const text=(e.originalEvent||e).clipboardData.getData('text/plain');
+      const rows=text.replace(/\r/g,'').split('\n').map(r=>r.split('\t'));
+      const active=document.activeElement; if(!active||!active.hasAttribute('contenteditable'))return;
+      const sr=active.parentElement.rowIndex, sc=active.cellIndex;
+      for(let r=0;r<rows.length;r++){ if(!rows[r]||rows[r].length===0||(rows[r].length===1&&rows[r][0]===""))continue; const tr=table.rows[sr+r]; if(!tr)continue;
+        for(let c=0;c<rows[r].length;c++){ const cell=tr.cells[sc+c]; if(cell&&cell.hasAttribute('contenteditable')){ const val=Number(rows[r][c]); cell.innerText=Number.isFinite(val)?val:rows[r][c];}}
+      }
+      saveHistory(id,table.innerHTML);
+    });
+    table.addEventListener('keydown',e=>{ if(e.ctrlKey&&e.key.toLowerCase()==='z'){e.preventDefault(); undoHistory(id,table);} });
+  });
+}
+function saveHistory(id,html){ const h=historyStore[id]; if(h.length&&h[h.length-1]===html)return; h.push(html); if(h.length>9)h.shift(); }
+function undoHistory(id,table){ const h=historyStore[id]; if(h.length>1){h.pop(); table.innerHTML=h[h.length-1];} }
+
+function parseCell(v, name){
+  const raw = String(v).trim();
+  const x = Number(raw);
+  if(!Number.isFinite(x)) throw new Error(name+" 存在非数值单元格："+raw);
+  return x;
+}
+
+function getTableData(id){
+  const table=document.getElementById(`table-${id}`);
+  if(!table) throw new Error(id+" 表格不存在");
+  const rows=table.rows;
+  if(rows.length<3) throw new Error(id+" 表格行数不足");
+
+  const colCount = rows[0].cells.length - 1;
+  const is1DMap = colCount === 1;   // map-r、map-ocv：X轴只是标签，允许 DCR/OCV 等文字
+  const data={x:[],y:[],z:[],is1D:is1DMap};
+
+  if(is1DMap){
+    data.x.push(0);                 // 1D 曲线占位，不参与插值
+  } else {
+    for(let c=1;c<rows[0].cells.length;c++){
+      data.x.push(parseCell(rows[0].cells[c].innerText,id+" X轴"));
+    }
+  }
+
+  for(let r=1;r<rows.length;r++){
+    data.y.push(parseCell(rows[r].cells[0].innerText,id+" Y轴"));
+    const zr=[];
+    for(let c=1;c<rows[r].cells.length;c++){
+      zr.push(parseCell(rows[r].cells[c].innerText,id+" Z值"));
+    }
+    data.z.push(zr);
+  }
+  return normalizeMap(data,id);
+}
+
+function isStrictMono(a){
+  if(a.length <= 1) return true;
+  let asc=true,desc=true;
+  for(let i=1;i<a.length;i++){
+    if(!(a[i]>a[i-1])) asc=false;
+    if(!(a[i]<a[i-1])) desc=false;
+  }
+  return asc||desc;
+}
+
+function normalizeMap(d,id){
+  if(!d.is1D && !isStrictMono(d.x)) throw new Error(id+" X轴必须严格单调，不能重复或乱序");
+  if(!isStrictMono(d.y)) throw new Error(id+" Y轴必须严格单调，不能重复或乱序");
+
+  const yOrder=d.y.map((v,i)=>({v,i})).sort((a,b)=>a.v-b.v);
+
+  if(d.is1D){
+    return {
+      x:[0],
+      y:yOrder.map(o=>o.v),
+      z:yOrder.map(yo=>[d.z[yo.i][0]]),
+      is1D:true
+    };
+  }
+
+  const xOrder=d.x.map((v,i)=>({v,i})).sort((a,b)=>a.v-b.v);
+  return {
+    x:xOrder.map(o=>o.v),
+    y:yOrder.map(o=>o.v),
+    z:yOrder.map(yo=>xOrder.map(xo=>d.z[yo.i][xo.i])),
+    is1D:false
+  };
+}
+function interp2D(xv,yv,m){
+  const x=m.x,y=m.y,z=m.z;
+  xv=clamp(xv,x[0],x[x.length-1]); yv=clamp(yv,y[0],y[y.length-1]);
+  let ix=0; while(ix<x.length-2 && x[ix+1]<xv) ix++;
+  let iy=0; while(iy<y.length-2 && y[iy+1]<yv) iy++;
+  const x0=x[ix],x1=x[ix+1]??x0,y0=y[iy],y1=y[iy+1]??y0;
+  const fx=x1===x0?0:(xv-x0)/(x1-x0), fy=y1===y0?0:(yv-y0)/(y1-y0);
+  const z00=z[iy][ix], z01=z[iy][ix+1]??z00, z10=(z[iy+1]||z[iy])[ix]??z00, z11=(z[iy+1]||z[iy])[ix+1]??z10;
+  return (z00*(1-fx)+z01*fx)*(1-fy)+(z10*(1-fx)+z11*fx)*fy;
+}
+function interp1D(yv,m){
+  const y=m.y,z=m.z; yv=clamp(yv,y[0],y[y.length-1]);
+  let i=0; while(i<y.length-2 && y[i+1]<yv) i++;
+  const y0=y[i],y1=y[i+1]??y0; const f=y1===y0?0:(yv-y0)/(y1-y0);
+  return z[i][0]*(1-f)+(z[i+1]?.[0]??z[i][0])*f;
+}
+function validateParamsAndMaps(p,maps){
+  const w=[];
+  if(p.startSoc<=p.endSoc && !isPowerMode) throw new Error("续航模式下，起始SOC必须大于结束SOC");
+  if(p.startSoc<0||p.startSoc>100||p.endSoc<0||p.endSoc>100) throw new Error("SOC 必须在 0~100% 之间");
+  if(p.dcdc<=0||p.dcdc>1) throw new Error("DCDC效率必须在 0~1 之间");
+  if(p.capJ<=0||p.r<=0||p.gear<=0||p.mass<=0) throw new Error("质量、轮胎半径、速比、容量必须大于0");
+  const effVals=maps.eff.z.flat(); if(Math.max(...effVals)>100||Math.min(...effVals)<=0) throw new Error("效率Map必须在 0~100% 且大于0");
+  if(Math.min(...maps.r.z.flat())<=0) throw new Error("电池内阻必须大于0 mΩ");
+  if(Math.min(...maps.ocv.z.flat())<=50) throw new Error("OCV 过低，请确认单位为电池包总电压 V");
+  if(Math.max(...maps.tChg.z.flat())>0) w.push("回收外特性建议使用负扭矩；已按当前数值计算。");
+  if(Math.max(...maps.pChg.z.flat())>0) w.push("CCL 充电功率建议使用负值；正值会导致回收被错误放大。");
+  return w;
+}
+function battCurrentFromTerminalPower(P, OCV, R){
+  if(R<1e-6) return P/Math.max(OCV,1);
+  const discr = OCV*OCV - 4*R*P;
+  if(discr < 0) return {invalid:true, I:OCV/(2*R)};
+  return {invalid:false, I:(OCV-Math.sqrt(discr))/(2*R)};
+}
+
+function collectInputs(){
+  return {
+    mass:num('mass'), cd:num('cd'), area:num('area'), crr:num('crr')/1000, r:num('tr'), gear:num('gr'),
+    Iw:num('iwheel'), Im:num('imotor'), calT:num('cal'), hubT:num('hub'), capJ:num('cap')*3.6e6,
+    P_lv:num('lvp'), dcdc:num('dcdc'), regenFade:num('regen-fade'), temp:num('env-temp'),
+    startSoc:num('start-soc'), endSoc:num('end-soc'), rho:1.225, g:9.80665, mu:0.9
+  };
+}
+function collectMaps(){
+  return {eff:getTableData('map-eff'), r:getTableData('map-r'), ocv:getTableData('map-ocv'), tDis:getTableData('map-t-dis'), tChg:getTableData('map-t-chg'), pDis:getTableData('map-p-dis'), pChg:getTableData('map-p-chg')};
+}
+
+function runSimulation(){
+  try{
+    const p=collectInputs(), maps=collectMaps();
+    let warnings=validateParamsAndMaps(p,maps);
+    const M_eq=p.mass + 4*p.Iw/(p.r*p.r) + p.Im*p.gear*p.gear/(p.r*p.r);
+    if(!isPowerMode) runRange(p,maps,M_eq,warnings); else runPower(p,maps,M_eq,warnings);
+  }catch(e){ setDiag([e.message],false); alert(e.message); }
+}
+
+function runRange(p,maps,M_eq,warnings){
+  const cycle=generateCycle(document.getElementById('cycle-type').value);
+  let soc=p.startSoc, totalDist=0, Eterm=0, Echem=0, regenE=0, auxE=0, roadE=0;
+  let timeGlobal=0, cycleIdx=0, unmet=0, vLimitWarn=0;
+  const dt=0.1, sub=10, simLimit=700000;
+  let logs={t:[],soc:[],pwr:[],torq:[]};
+  while(soc>p.endSoc && timeGlobal<simLimit){
+    if(cycleIdx>=cycle.v.length-1) cycleIdx=0;
+    const v0=cycle.v[cycleIdx], v1=cycle.v[cycleIdx+1];
+    const a=(v1-v0)/3.6;
+    for(let step=0; step<sub && soc>p.endSoc; step++){
+      const frac=step/sub, vkph=v0+(v1-v0)*frac, v=vkph/3.6;
+      const Froll=p.mass*p.g*p.crr*(v>0.01?1:0);
+      const Faero=0.5*p.rho*p.cd*p.area*v*v;
+      const Facc=M_eq*a;
+      const Ftot=Froll+Faero+Facc;
+      let Twheel=Ftot*p.r + signMoving(v)*(p.calT+p.hubT);
+      let Treq=Twheel/p.gear;
+      const rpm=Math.max(0, (v/p.r)*p.gear*60/(2*PI));
+      let omega=rpm*PI/30;
+      let eff=clamp(interp2D(rpm,Treq,maps.eff)/100,0.05,0.99);
+      let Tact=Treq, Pelec=0;
+      const aux=p.P_lv/p.dcdc;
+      if(Treq>=0){
+        Pelec=Treq*omega/eff;
+        const dcl=Math.max(0, interp2D(p.temp,soc,maps.pDis)*1000);
+        if(Pelec+aux>dcl && dcl>0){ unmet++; } // prescribed cycle cannot be met by current DCL; keep target energy and warn.
+      } else {
+        let Tlim=interp2D(rpm,soc,maps.tChg);
+        if(Tlim>0) Tlim=-Math.abs(Tlim);
+        let fade=1;
+        if(p.regenFade>0 && vkph<p.regenFade){
+          fade = vkph<=2 ? 0 : clamp((vkph-2)/Math.max(p.regenFade-2,0.1),0,1);
+        }
+        Tact=Math.max(Treq,Tlim)*fade;
+        eff=clamp(interp2D(rpm,Tact,maps.eff)/100,0.05,0.99);
+        Pelec=Tact*omega*eff; // negative terminal-side machine electrical power
+        const ccl=Math.min(0, interp2D(p.temp,soc,maps.pChg)*1000);
+        if(Pelec+aux<ccl){ Pelec=ccl-aux; Tact=omega>1 ? Pelec/(omega*eff) : 0; vLimitWarn++; }
+      }
+      let Pbatt=Pelec+aux;
+      const R=Math.max(1e-6, interp1D(soc,maps.r)/1000), OCV=Math.max(1, interp1D(soc,maps.ocv));
+      const solved=battCurrentFromTerminalPower(Pbatt,OCV,R);
+      if(solved.invalid){ unmet++; Pbatt=OCV*OCV/(4*R); }
+      const I=solved.I, Pchem=OCV*I;
+      soc -= (Pchem*dt/p.capJ)*100;
+      soc = clamp(soc,-5,105);
+      totalDist += v*dt; Eterm += Pbatt*dt; Echem += Pchem*dt; auxE += aux*dt;
+      roadE += Math.max(0,(Froll+Faero+Math.max(0,Facc))*v*dt);
+      if(Pbatt<0) regenE += -Pbatt*dt;
+      if(step===0 && timeGlobal<2500){ logs.t.push(timeGlobal); logs.soc.push(soc); logs.pwr.push(Pbatt/1000); logs.torq.push(Tact); }
+    }
+    timeGlobal++; cycleIdx++;
+  }
+  const distKm=totalDist/1000;
+  const kwh100=(Eterm/3.6e6)/(distKm/100);
+  document.getElementById('res-distance').innerText=Number.isFinite(distKm)?distKm.toFixed(1):'--';
+  document.getElementById('res-consumption').innerText=Number.isFinite(kwh100)?kwh100.toFixed(2):'--';
+  if(timeGlobal>=simLimit) warnings.push("达到最大仿真时长限制，结果可能未完整耗尽到目标SOC。");
+  if(unmet>0) warnings.push(`有 ${unmet} 个积分步出现 DCL/电池方程不可满足，说明该工况下动力或电池限值不足，续航结果需谨慎。`);
+  if(vLimitWarn>0) warnings.push(`有 ${vLimitWarn} 个积分步触发 CCL 充电限制，回收能量已被削减。`);
+  warnings.push(`电池端净耗电 ${(Eterm/3.6e6).toFixed(2)} kWh，化学能变化 ${(Echem/3.6e6).toFixed(2)} kWh，附件耗电 ${(auxE/3.6e6).toFixed(2)} kWh，回收入电池 ${(regenE/3.6e6).toFixed(2)} kWh。`);
+  setDiag(warnings, warnings.length<=1);
+  plotResults(logs.t,logs.soc,'SOC (%)','#10b981',logs.pwr,'电池端功率 kW','#2563eb');
+}
+
+function runPower(p,maps,M_eq,warnings){
+  let t=0, dt=0.02, v=0, soc=p.startSoc, maxPmech=0, limited=0;
+  let logs={t:[],v:[],torq:[],pwr:[]};
+  while(v<100/3.6 && t<40){
+    const rpm=Math.max(0,(v/p.r)*p.gear*60/(2*PI)), omega=rpm*PI/30;
+    const Tmech=Math.max(0, interp2D(rpm,soc,maps.tDis));
+    const dcl=Math.max(0, interp2D(p.temp,soc,maps.pDis)*1000);
+    let eff=clamp(interp2D(rpm,Tmech,maps.eff)/100,0.05,0.99);
+    const aux=p.P_lv/p.dcdc;
+    let Tbatt=omega>1 ? Math.max(0,(dcl-aux)*eff/omega) : Tmech;
+    let T=Math.max(0, Math.min(Tmech,Tbatt));
+    if(T<Tmech-0.1) limited++;
+    const Ftrac=(T*p.gear - (p.calT+p.hubT))/p.r;
+    const Froad=p.mass*p.g*p.crr + 0.5*p.rho*p.cd*p.area*v*v;
+    let a=(Ftrac-Froad)/M_eq;
+    if(a<0 && v<0.1) a=0;
+    if(a<=0.01 && v>5/3.6) break;
+    v=Math.max(0,v+a*dt);
+    const Pmech=T*omega, Pbatt=Pmech/eff+aux;
+    maxPmech=Math.max(maxPmech,Pmech);
+    const R=Math.max(1e-6,interp1D(soc,maps.r)/1000), OCV=Math.max(1,interp1D(soc,maps.ocv));
+    const solved=battCurrentFromTerminalPower(Pbatt,OCV,R);
+    const I=solved.invalid ? OCV/(2*R) : solved.I;
+    soc-=OCV*I*dt/p.capJ*100;
+    if(Math.round(t/dt)%5===0){ logs.t.push(t.toFixed(2)); logs.v.push((v*3.6).toFixed(1)); logs.torq.push(T.toFixed(1)); logs.pwr.push((Pmech/1000).toFixed(1)); }
+    t+=dt;
+  }
+  document.getElementById('res-acc-time').innerText = v>=100/3.6 ? t.toFixed(2) : '受限无法达成';
+  document.getElementById('res-max-p').innerText = (maxPmech/1000).toFixed(1);
+  if(limited>0) warnings.push(`加速过程中 ${limited} 个积分步受 BMS DCL 限制，最大电机机械功率为 ${(maxPmech/1000).toFixed(1)} kW。`);
+  if(v<100/3.6) warnings.push(`车辆未达到100 km/h，终止车速 ${(v*3.6).toFixed(1)} km/h；请检查DCL、外特性扭矩、速比、质量和阻力参数。`);
+  warnings.push(`计算使用等效质量 ${M_eq.toFixed(1)} kg，含4个车轮与电机转子折算惯量。`);
+  setDiag(warnings,warnings.length<=1);
+  plotResults(logs.t,logs.v,'车速 (km/h)','#ef4444',logs.pwr,'电机机械功率 kW','#8b5cf6');
+}
+
+window.onload=()=>{initTables();loadImportedCycleFromStorage();updateCycleSourceLabel();drawCycleChart();};
+</script>
+</body>
+</html>
